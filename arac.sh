@@ -12,6 +12,9 @@ ayarlari_yukle() {
     fi
     : "${CPU_ESIK:=80}"
     : "${BELLEK_ESIK:=80}"
+    : "${DISK_ESIK:=90}"
+    : "${DISK_YOLU:=/}"
+    : "${RAPOR_DOSYASI:=$HOME/arac_olcum.csv}"
     : "${SATIR_SAYISI:=10}"
     : "${LOG_DOSYASI:=$HOME/arac.log}"
 }
@@ -40,6 +43,101 @@ surec_listele() {
         | awk '{printf "%-8s %-12s %6s %6s  %s\n", $1, $2, $3, $4, $5}'
 
     log_yaz "BILGI" "$baslik listelendi"
+}
+# İşlemci kullanımı (%): /proc/stat'ı 1 saniye arayla iki kez okuyup farkı alır
+cpu_kullanim() {
+    local user nice system idle iowait irq softirq steal
+    local toplam1 bos1 toplam2 bos2
+
+    read -r _ user nice system idle iowait irq softirq steal _ < /proc/stat
+    toplam1=$((user + nice + system + idle + iowait + irq + softirq + steal))
+    bos1=$((idle + iowait))
+
+    sleep 1
+
+    read -r _ user nice system idle iowait irq softirq steal _ < /proc/stat
+    toplam2=$((user + nice + system + idle + iowait + irq + softirq + steal))
+    bos2=$((idle + iowait))
+
+    local fark=$((toplam2 - toplam1))
+    if [ "$fark" -le 0 ]; then
+        echo 0
+        return
+    fi
+    echo $(( (fark - (bos2 - bos1)) * 100 / fark ))
+}
+
+# Bellek kullanımı (%): toplam bellekten kullanılabilir olanı çıkarır
+bellek_kullanim() {
+    free | awk '/^Mem:/ {printf "%d", ($2 - $7) * 100 / $2}'
+}
+
+# Disk kullanımı (%): ayardaki yolun doluluk oranı
+disk_kullanim() {
+    local sonuc
+    sonuc=$(df --output=pcent "$DISK_YOLU" 2>>"$LOG_DOSYASI" | tail -n 1 | tr -dc '0-9')
+
+    if [ -z "$sonuc" ]; then
+        echo "Hata: '$DISK_YOLU' için disk bilgisi alınamadı" >&2
+        log_yaz "HATA" "df başarısız: $DISK_YOLU"
+        return 1
+    fi
+    echo "$sonuc"
+}
+# Değer eşiği aşıyorsa uyarı verir ve loga yazar
+esik_kontrol() {
+    local ad="$1"
+    local deger="$2"
+    local esik="$3"
+
+    if [ "$deger" -ge "$esik" ]; then
+        echo "UYARI: $ad kullanımı %$deger (eşik: %$esik)" >&2
+        log_yaz "UYARI" "$ad eşiği aşıldı: %$deger >= %$esik"
+        return 1
+    fi
+    return 0
+}
+
+# Üç ölçümü alır, CSV dosyasına ekler, eşikleri kontrol eder
+olcum_al() {
+    local cpu bellek disk
+
+    cpu=$(cpu_kullanim)
+    bellek=$(bellek_kullanim)
+    disk=$(disk_kullanim) || return 1
+
+    if [ ! -f "$RAPOR_DOSYASI" ]; then
+        echo "tarih,cpu_yuzde,bellek_yuzde,disk_yuzde" >> "$RAPOR_DOSYASI"
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S'),$cpu,$bellek,$disk" >> "$RAPOR_DOSYASI"
+
+    echo "CPU: %$cpu | Bellek: %$bellek | Disk: %$disk"
+
+    esik_kontrol "CPU" "$cpu" "$CPU_ESIK"
+    esik_kontrol "Bellek" "$bellek" "$BELLEK_ESIK"
+    esik_kontrol "Disk" "$disk" "$DISK_ESIK"
+
+    log_yaz "BILGI" "Ölçüm alındı: cpu=$cpu bellek=$bellek disk=$disk"
+}
+# N saniye arayla M kez ölçüm alır
+izle() {
+    local aralik="${1:-5}"
+    local tekrar="${2:-3}"
+
+    if ! [[ "$aralik" =~ ^[1-9][0-9]*$ ]] || ! [[ "$tekrar" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Hata: aralık ve tekrar pozitif tam sayı olmalı" >&2
+        return 1
+    fi
+
+    local i=1
+    while [ "$i" -le "$tekrar" ]; do
+        echo "--- Ölçüm $i/$tekrar ---"
+        olcum_al
+        if [ "$i" -lt "$tekrar" ]; then
+            sleep "$aralik"
+        fi
+        i=$((i + 1))
+    done
 }
 # PID geçerli mi, süreç var mı ve dokunulabilir mi kontrol eder
 pid_dogrula() {
@@ -146,7 +244,8 @@ CLI işlemleri:
   --devam PID...       Durdurulan süreci devam ettirir
   --sonlandir PID...   Süreci sonlandırır
   --oncelik PID DEĞER  Önceliği değiştirir (-20..19)
-
+  --olc        tek ölçüm
+  --izle       SANİYE KEZ aralıklı ölçüm
   --yardim     Bu mesajı göster
 EOF
 }
@@ -160,6 +259,8 @@ ana_islem() {
         --durdur)    toplu_islem durdur "${@:2}" ;;
         --devam)     toplu_islem devam "${@:2}" ;;
         --oncelik)   oncelik_degistir "$2" "$3" ;;
+	--olc)	     olcum_al ;;
+	--izle)	     izle "$2" "$3" ;;
         --rapor)     echo "Rapor (yakında)" ;;
 	"")          yardim_goster ;;
         *)           echo "Hata: bilinmeyen seçenek '$1'" >&2
