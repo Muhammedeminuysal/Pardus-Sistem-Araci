@@ -140,6 +140,90 @@ izle() {
         i=$((i + 1))
     done
 }
+# CSV'deki ölçümleri özetler, ekrana basar ve dosyaya yazar
+rapor_uret() {
+    if [ ! -s "$RAPOR_DOSYASI" ]; then
+        echo "Hata: ölçüm dosyası yok veya boş ($RAPOR_DOSYASI). Önce --olc çalıştır." >&2
+        log_yaz "HATA" "Rapor için ölçüm dosyası bulunamadı"
+        return 1
+    fi
+
+    {
+        echo "===== Sistem Raporu: $(date '+%Y-%m-%d %H:%M:%S') ====="
+        awk -F, -v ce="$CPU_ESIK" -v be="$BELLEK_ESIK" -v de="$DISK_ESIK" '
+            NR > 1 && $2 ~ /^[0-9]+$/ {
+                n++; c += $2; b += $3; d += $4
+                if ($2 > cm) cm = $2
+                if ($3 > bm) bm = $3
+                if ($4 > dm) dm = $4
+                if ($2 >= ce) cu++
+                if ($3 >= be) bu++
+                if ($4 >= de) du++
+            }
+            END {
+                if (n == 0) { print "Geçerli ölçüm yok"; exit }
+                printf "Ölçüm sayısı: %d\n", n
+                printf "CPU    ortalama %.1f%%  en yüksek %d%%  eşik aşımı %d\n", c/n, cm, cu
+                printf "Bellek ortalama %.1f%%  en yüksek %d%%  eşik aşımı %d\n", b/n, bm, bu
+                printf "Disk   ortalama %.1f%%  en yüksek %d%%  eşik aşımı %d\n", d/n, dm, du
+            }' "$RAPOR_DOSYASI"
+        echo
+        surec_listele cpu "En çok işlemci kullanan süreçler"
+    } | tee "$OZET_DOSYASI"
+
+    log_yaz "BILGI" "Rapor üretildi: $OZET_DOSYASI"
+}
+
+CRON_ETIKET="# pardus-sistem-araci"
+
+# Raporu her N dakikada bir çalıştıracak cron kaydını ekler
+cron_ekle() {
+    local aralik="${1:-5}"
+
+    if ! command -v crontab >/dev/null 2>&1; then
+        echo "Hata: crontab bulunamadı (cron paketi kurulu değil)" >&2
+        return 1
+    fi
+    if ! [[ "$aralik" =~ ^[0-9]+$ ]] || [ "$aralik" -lt 1 ] || [ "$aralik" -gt 59 ]; then
+        echo "Hata: aralık 1 ile 59 dakika arasında olmalı" >&2
+        return 1
+    fi
+    if crontab -l 2>/dev/null | grep -qF "$CRON_ETIKET"; then
+        echo "Bilgi: cron kaydı zaten ekli, önce --cron-kaldir çalıştır" >&2
+        return 1
+    fi
+
+    local betik
+    betik=$(readlink -f "$0")
+
+    if { crontab -l 2>/dev/null; echo "*/$aralik * * * * \"$betik\" --cli >> \"$LOG_DOSYASI\" 2>&1 $CRON_ETIKET"; } | crontab -; then
+        echo "Tamam: her $aralik dakikada bir çalışacak şekilde cron'a eklendi"
+        log_yaz "BILGI" "Cron kaydı eklendi: her $aralik dakika"
+    else
+        echo "Hata: cron kaydı eklenemedi" >&2
+        log_yaz "HATA" "crontab yazılamadı"
+        return 1
+    fi
+}
+
+# Araca ait cron kaydını kaldırır, diğer kayıtlara dokunmaz
+cron_kaldir() {
+    if ! crontab -l 2>/dev/null | grep -qF "$CRON_ETIKET"; then
+        echo "Bilgi: kaldırılacak bir cron kaydı yok"
+        return 0
+    fi
+
+    local kalan
+    kalan=$(crontab -l 2>/dev/null | grep -vF "$CRON_ETIKET")
+
+    if [ -z "$kalan" ]; then
+        crontab -r
+    else
+        echo "$kalan" | crontab -
+    fi
+    echo "Tamam: cron kaydı kaldırıldı"
+    log_yaz "BILGI" "Cron kaydı kaldırıldı"
+}
 # PID geçerli mi, süreç var mı ve dokunulabilir mi kontrol eder
 pid_dogrula() {
     local pid="$1"
@@ -247,6 +331,10 @@ CLI işlemleri:
   --oncelik PID DEĞER  Önceliği değiştirir (-20..19)
   --olc        tek ölçüm
   --izle       SANİYE KEZ aralıklı ölçüm
+  --rapor)       rapor_uret ;;
+  --cli)         olcum_al && rapor_uret ;;
+  --cron-ekle)   cron_ekle "$2" ;;
+  --cron-kaldir) cron_kaldir ;;
   --yardim     Bu mesajı göster
 EOF
 }
@@ -262,7 +350,10 @@ ana_islem() {
         --oncelik)   oncelik_degistir "$2" "$3" ;;
 	--olc)	     olcum_al ;;
 	--izle)	     izle "$2" "$3" ;;
-        --rapor)     echo "Rapor (yakında)" ;;
+        --rapor)       rapor_uret ;;
+        --cli)         olcum_al && rapor_uret ;;
+        --cron-ekle)   cron_ekle "$2" ;;
+        --cron-kaldir) cron_kaldir ;;
 	"")          yardim_goster ;;
         *)           echo "Hata: bilinmeyen seçenek '$1'" >&2
                      yardim_goster
