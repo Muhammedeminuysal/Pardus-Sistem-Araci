@@ -17,6 +17,7 @@ ayarlari_yukle() {
     : "${RAPOR_DOSYASI:=$HOME/arac_olcum.csv}"
     : "${SATIR_SAYISI:=10}"
     : "${LOG_DOSYASI:=$HOME/arac.log}"
+    : "${OZET_DOSYASI:=$HOME/arac_rapor.txt}"
 }
 
 log_yaz() {
