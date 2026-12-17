@@ -18,6 +18,7 @@ ayarlari_yukle() {
     : "${SATIR_SAYISI:=10}"
     : "${LOG_DOSYASI:=$HOME/arac.log}"
     : "${OZET_DOSYASI:=$HOME/arac_rapor.txt}"
+    : "${ISLEM_DOSYASI:=$HOME/arac_islemler.txt}"
     if ! touch "$LOG_DOSYASI" 2>/dev/null; then
         echo "Hata: log dosyasına yazılamıyor: $LOG_DOSYASI" >&2
         exit 1
@@ -273,7 +274,9 @@ MENU=(
     "rapor|Rapor üret"
     "cron-ekle|Cron kaydı ekle"
     "cron-kaldir|Cron kaydını kaldır"
+    "gecmis|Süreç işlem geçmişi"
 )
+
 
 # CLI, TUI ve GUI'nin ortak kullandığı tek işlem çalıştırıcı
 islem_calistir() {
@@ -289,6 +292,7 @@ islem_calistir() {
         rapor)       rapor_uret ;;
         cron-ekle)   cron_ekle "$1" ;;
         cron-kaldir) cron_kaldir ;;
+	gecmis)	     islem_gecmisi ;;
         *)           echo "Hata: bilinmeyen işlem '$kod'" >&2; return 1 ;;
     esac
 }
@@ -408,6 +412,11 @@ pid_dogrula() {
     fi
 }
 
+# Süreç işlemini tarihle birlikte işlem dosyasına kaydeder (tarih|işlem|PID|ad)
+islem_kaydet() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S')|$1|$2|$3" >> "$ISLEM_DOSYASI"
+}
+
 # Tek bir sürece sinyal gönderir: sonlandir, durdur veya devam
 surec_islem() {
     local islem="$1"
@@ -418,7 +427,7 @@ surec_islem() {
         sonlandir) sinyal="TERM" ;;
         durdur)    sinyal="STOP" ;;
         devam)     sinyal="CONT" ;;
-        *) echo "Hata: bilinmeyen işlem '$islem'" >&2; return 1 ;;
+	*) echo "Hata: bilinmeyen işlem '$islem'" >&2; return 1 ;;
     esac
 
     pid_dogrula "$pid" || return 1
@@ -429,6 +438,7 @@ surec_islem() {
     if kill -"$sinyal" "$pid" 2>>"$LOG_DOSYASI"; then
         echo "Tamam: $ad (PID $pid) için '$islem' uygulandı"
         log_yaz "BILGI" "$islem uygulandı: $ad (PID $pid)"
+   	islem_kaydet "$islem" "$pid" "$ad"
     else
         echo "Hata: $ad (PID $pid) için '$islem' başarısız" >&2
         log_yaz "HATA" "$islem başarısız: $ad (PID $pid)"
@@ -450,6 +460,41 @@ toplu_islem() {
     local pid
     for pid in "${pidler[@]}"; do
         surec_islem "$islem" "$pid"
+    done
+}
+
+# Kayıtlı süreç işlemlerini ve süreçlerin şu anki durumunu gösterir
+islem_gecmisi() {
+    if [ ! -s "$ISLEM_DOSYASI" ]; then
+        echo "Henüz kayıtlı süreç işlemi yok ($ISLEM_DOSYASI)"
+        return 0
+    fi
+
+    declare -A son_islem son_ad
+    local tarih islem pid ad durum stat
+    local pidler=()
+
+    echo "=== Yapılan işlemler ==="
+    awk -F'|' '{printf "%s  %-10s PID %-7s %s\n", $1, $2, $3, $4}' "$ISLEM_DOSYASI"
+
+    while IFS='|' read -r tarih islem pid ad; do
+        son_islem[$pid]="$islem"
+        son_ad[$pid]="$ad"
+    done < "$ISLEM_DOSYASI"
+
+    echo
+    echo "=== Süreçlerin şu anki durumu ==="
+    mapfile -t pidler < <(printf '%s\n' "${!son_islem[@]}" | sort -n)
+
+    for pid in "${pidler[@]}"; do
+        stat=$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)
+        case "$stat" in
+            ""|Z) durum="sona erdi" ;;
+            T)    durum="durdurulmuş durumda" ;;
+            *)    durum="çalışıyor" ;;
+        esac
+        printf 'PID %-7s %-15s son işlem: %-10s şu an: %s\n' \
+            "$pid" "${son_ad[$pid]}" "${son_islem[$pid]}" "$durum"
     done
 }
 
@@ -501,7 +546,19 @@ CLI işlemleri:
   --cli)         olcum_al && rapor_uret ;;
   --cron-ekle)   cron_ekle "$2" ;;
   --cron-kaldir) cron_kaldir ;;
+  --gecmis) Durdurulan ve sonlandırılan süreçlerini kaydı
   --yardim     Bu mesajı göster
+Dosyalar:
+  Ayar dosyası        $AYAR_DOSYASI
+  Log dosyası         $LOG_DOSYASI
+  Ölçümler (CSV)      $RAPOR_DOSYASI
+  Özet rapor (TXT)    $OZET_DOSYASI
+  İşlem kaydı         $ISLEM_DOSYASI
+
+
+Eşik değerleri:
+  CPU %$CPU_ESIK   Bellek %$BELLEK_ESIK   Disk %$DISK_ESIK
+
 EOF
 }
 
@@ -528,6 +585,7 @@ ana_islem() {
         --cron-kaldir) islem_calistir cron-kaldir ;;
 	--izle)        izle "$2" "$3" ;;
 	--cli)         olcum_al && rapor_uret ;;
+	--gecmis)      islem_calistir gecmis ;; 	
         "")            yardim_goster ;;
         *)             echo "Hata: bilinmeyen seçenek '$1'" >&2
                        yardim_goster
