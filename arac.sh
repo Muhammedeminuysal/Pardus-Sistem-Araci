@@ -18,6 +18,11 @@ ayarlari_yukle() {
     : "${SATIR_SAYISI:=10}"
     : "${LOG_DOSYASI:=$HOME/arac.log}"
     : "${OZET_DOSYASI:=$HOME/arac_rapor.txt}"
+    if ! touch "$LOG_DOSYASI" 2>/dev/null; then
+        echo "Hata: log dosyasına yazılamıyor: $LOG_DOSYASI" >&2
+        exit 1
+    fi
+
 }
 
 log_yaz() {
@@ -224,6 +229,158 @@ cron_kaldir() {
     echo "Tamam: cron kaydı kaldırıldı"
     log_yaz "BILGI" "Cron kaydı kaldırıldı"
 }
+
+# Komutun hangi apt paketinden geldiğini söyler (bilinenler için)
+paket_adi() {
+    case "$1" in
+        ps|free) echo "procps" ;;
+        awk)     echo "gawk" ;;
+        df)      echo "coreutils" ;;
+        *)       echo "$1" ;;
+    esac
+}
+
+# Verilen komutların kurulu olduğunu kontrol eder, eksik varsa kurulum önerir
+bagimlilik_kontrol() {
+    local eksik=()
+    local paketler=()
+    local komut
+
+    for komut in "$@"; do
+        if ! command -v "$komut" >/dev/null 2>&1; then
+            eksik+=("$komut")
+            paketler+=("$(paket_adi "$komut")")
+        fi
+    done
+
+    if [ "${#eksik[@]}" -gt 0 ]; then
+        echo "Hata: eksik bağımlılık: ${eksik[*]}" >&2
+        echo "Kurmak için: sudo apt install ${paketler[*]}" >&2
+        log_yaz "HATA" "Eksik bağımlılık: ${eksik[*]}"
+        return 1
+    fi
+}
+
+# Tüm kiplerin paylaştığı işlem listesi: "kod|başlık"
+MENU=(
+    "cpu|En çok işlemci kullanan süreçler"
+    "bellek|En çok bellek kullanan süreçler"
+    "durdur|Süreci durdur"
+    "devam|Süreci devam ettir"
+    "sonlandir|Süreci sonlandır"
+    "oncelik|Süreç önceliğini değiştir"
+    "olc|Ölçüm al"
+    "rapor|Rapor üret"
+    "cron-ekle|Cron kaydı ekle"
+    "cron-kaldir|Cron kaydını kaldır"
+)
+
+# CLI, TUI ve GUI'nin ortak kullandığı tek işlem çalıştırıcı
+islem_calistir() {
+    local kod="$1"
+    shift
+
+    case "$kod" in
+        cpu)         surec_listele cpu "En çok işlemci kullanan süreçler" ;;
+        bellek)      surec_listele mem "En çok bellek kullanan süreçler" ;;
+        durdur|devam|sonlandir) toplu_islem "$kod" "$@" ;;
+        oncelik)     oncelik_degistir "$1" "$2" ;;
+        olc)         olcum_al ;;
+        rapor)       rapor_uret ;;
+        cron-ekle)   cron_ekle "$1" ;;
+        cron-kaldir) cron_kaldir ;;
+        *)           echo "Hata: bilinmeyen işlem '$kod'" >&2; return 1 ;;
+    esac
+}
+
+# Arayüz kipleri (içleri sonraki adımlarda yazılacak)
+# whiptail ile tek satırlık girdi alır
+tui_sor() {
+    whiptail --title "Girdi" --inputbox "$1" 10 60 "$2" 3>&1 1>&2 2>&3
+}
+
+tui_menu() {
+    local secenekler=()
+    local satir kod girdi sonuc pid deger
+    local arglar=()
+
+    for satir in "${MENU[@]}"; do
+        secenekler+=("${satir%%|*}" "${satir#*|}")
+    done
+
+    while true; do
+        kod=$(whiptail --title "Süreç ve Kaynak İzleyici" \
+            --menu "Bir işlem seç (Cancel: çıkış)" 20 70 10 \
+            "${secenekler[@]}" 3>&1 1>&2 2>&3) || break
+
+        arglar=()
+        case "$kod" in
+            durdur|devam|sonlandir)
+                girdi=$(tui_sor "PID (birden fazlaysa boşlukla ayır):") || continue
+                read -r -a arglar <<< "$girdi" ;;
+            oncelik)
+                pid=$(tui_sor "PID:") || continue
+                deger=$(tui_sor "Öncelik değeri (-20 ile 19):" 0) || continue
+                arglar=("$pid" "$deger") ;;
+            cron-ekle)
+                girdi=$(tui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
+                arglar=("$girdi") ;;
+        esac
+
+        sonuc=$(islem_calistir "$kod" "${arglar[@]}" 2>&1)
+        [ -z "$sonuc" ] && sonuc="(çıktı yok)"
+        whiptail --title "Sonuç" --scrolltext --msgbox "$sonuc" 22 76
+    done
+}
+
+
+# zenity ile tek satırlık girdi alır
+gui_sor() {
+    zenity --entry --title="Girdi" --text="$1" --entry-text="$2" 2>/dev/null
+}
+
+gui_menu() {
+    if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+        echo "Hata: grafik oturumu bulunamadı. Terminal menüsü için --tui kullanabilirsin." >&2
+        log_yaz "HATA" "GUI başlatılamadı: grafik oturumu yok"
+        return 1
+    fi
+
+    local secenekler=()
+    local satir kod girdi sonuc pid deger
+    local arglar=()
+
+    for satir in "${MENU[@]}"; do
+        secenekler+=("${satir%%|*}" "${satir#*|}")
+    done
+
+    while true; do
+        kod=$(zenity --list --title="Süreç ve Kaynak İzleyici" \
+            --text="Bir işlem seç" --column="Kod" --column="İşlem" \
+            --hide-column=1 --print-column=1 --width=520 --height=420 \
+            "${secenekler[@]}" 2>/dev/null) || break
+
+        arglar=()
+        case "$kod" in
+            durdur|devam|sonlandir)
+                girdi=$(gui_sor "PID (birden fazlaysa boşlukla ayır):") || continue
+                read -r -a arglar <<< "$girdi" ;;
+            oncelik)
+                pid=$(gui_sor "PID:") || continue
+                deger=$(gui_sor "Öncelik değeri (-20 ile 19):" 0) || continue
+                arglar=("$pid" "$deger") ;;
+            cron-ekle)
+                girdi=$(gui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
+                arglar=("$girdi") ;;
+        esac
+
+        sonuc=$(islem_calistir "$kod" "${arglar[@]}" 2>&1)
+        [ -z "$sonuc" ] && sonuc="(çıktı yok)"
+        printf '%s\n' "$sonuc" | zenity --text-info --title="Sonuç" \
+            --width=720 --height=460 --font=monospace 2>/dev/null
+    done
+}
+
 # PID geçerli mi, süreç var mı ve dokunulabilir mi kontrol eder
 pid_dogrula() {
     local pid="$1"
@@ -236,8 +393,17 @@ pid_dogrula() {
         echo "Hata: PID $pid üzerinde işlem yapılamaz" >&2
         return 1
     fi
-    if ! kill -0 "$pid" 2>/dev/null; then
-        echo "Hata: PID $pid bulunamadı ya da bu süreç için yetkin yok" >&2
+    if ! ps -p "$pid" >/dev/null 2>&1; then
+        echo "Hata: PID $pid bulunamadı" >&2
+        return 1
+    fi
+
+    local sahip_uid sahip_ad
+    sahip_uid=$(ps -o uid= -p "$pid" | tr -d ' ')
+    sahip_ad=$(ps -o user= -p "$pid")
+    if [ "$sahip_uid" != "$EUID" ] && [ "$EUID" -ne 0 ]; then
+        echo "Hata: PID $pid süreci '$sahip_ad' kullanıcısına ait, root yetkisi gerekir (sudo ile çalıştır)" >&2
+        log_yaz "HATA" "Yetkisiz işlem denemesi: PID $pid ($sahip_ad)"
         return 1
     fi
 }
@@ -340,24 +506,32 @@ EOF
 }
 
 ana_islem() {
+    # Yardım dışındaki her işlemden önce temel araçlar kontrol edilir
     case "$1" in
-        --yardim|-h) yardim_goster ;;
-        --cpu)       surec_listele cpu "En çok işlemci kullanan süreçler" ;;
-        --bellek)    surec_listele mem "En çok bellek kullanan süreçler" ;;
-	--sonlandir) toplu_islem sonlandir "${@:2}" ;;
-        --durdur)    toplu_islem durdur "${@:2}" ;;
-        --devam)     toplu_islem devam "${@:2}" ;;
-        --oncelik)   oncelik_degistir "$2" "$3" ;;
-	--olc)	     olcum_al ;;
-	--izle)	     izle "$2" "$3" ;;
-        --rapor)       rapor_uret ;;
-        --cli)         olcum_al && rapor_uret ;;
-        --cron-ekle)   cron_ekle "$2" ;;
-        --cron-kaldir) cron_kaldir ;;
-	"")          yardim_goster ;;
-        *)           echo "Hata: bilinmeyen seçenek '$1'" >&2
-                     yardim_goster
-                     exit 1 ;;
+        --yardim|-h|"") ;;
+        *) bagimlilik_kontrol ps awk free df || exit 1 ;;
+    esac
+
+    case "$1" in
+        --yardim|-h)   yardim_goster ;;
+        --gui)         bagimlilik_kontrol zenity && gui_menu ;;
+        --tui)         bagimlilik_kontrol whiptail && tui_menu ;;
+        --cpu)         islem_calistir cpu ;;
+        --bellek)      islem_calistir bellek ;;
+        --sonlandir)   islem_calistir sonlandir "${@:2}" ;;
+        --durdur)      islem_calistir durdur "${@:2}" ;;
+        --devam)       islem_calistir devam "${@:2}" ;;
+        --oncelik)     islem_calistir oncelik "$2" "$3" ;;
+        --olc)         islem_calistir olc ;;
+        --rapor)       islem_calistir rapor ;;
+        --cron-ekle)   islem_calistir cron-ekle "$2" ;;
+        --cron-kaldir) islem_calistir cron-kaldir ;;
+	--izle)        izle "$2" "$3" ;;
+	--cli)         olcum_al && rapor_uret ;;
+        "")            yardim_goster ;;
+        *)             echo "Hata: bilinmeyen seçenek '$1'" >&2
+                       yardim_goster
+                       exit 1 ;;
     esac
 }
 
