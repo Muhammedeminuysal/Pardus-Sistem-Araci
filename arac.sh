@@ -288,7 +288,13 @@ islem_calistir() {
         cpu)         surec_listele cpu "En çok işlemci kullanan süreçler" ;;
         bellek)      surec_listele mem "En çok bellek kullanan süreçler" ;;
         durdur|devam|sonlandir) toplu_islem "$kod" "$@" ;;
-        oncelik)     oncelik_degistir "$1" "$2" ;;
+        oncelik)
+            if [ -z "$2" ]; then
+                oncelik_sirasi_goster "$1"
+            else
+                oncelik_sirala "$1" "$2"
+            fi ;;
+        nice)        oncelik_degistir "$1" "$2" ;;
         olc)         olcum_al ;;
         rapor)       rapor_uret ;;
         cron-ekle)   cron_ekle "$1" ;;
@@ -307,7 +313,7 @@ tui_sor() {
 
 tui_menu() {
     local secenekler=()
-    local satir kod girdi sonuc pid deger
+    local satir kod girdi sonuc pid liste sira
     local arglar=()
 
     for satir in "${MENU[@]}"; do
@@ -326,8 +332,13 @@ tui_menu() {
                 read -r -a arglar <<< "$girdi" ;;
             oncelik)
                 pid=$(tui_sor "PID:") || continue
-                deger=$(tui_sor "Öncelik değeri (-20 ile 19):" 0) || continue
-                arglar=("$pid" "$deger") ;;
+                liste=$(oncelik_sirasi_goster "$pid" 2>&1) || {
+                    whiptail --title "Hata" --msgbox "$liste" 12 76
+                    continue
+                }
+                whiptail --title "Öncelik sırası" --scrolltext --msgbox "$liste" 22 76
+                sira=$(tui_sor "Kaçıncı sıraya alınsın? (1 = en yüksek öncelik)") || continue
+                arglar=("$pid" "$sira") ;;
             cron-ekle)
                 girdi=$(tui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
                 arglar=("$girdi") ;;
@@ -356,7 +367,7 @@ gui_menu() {
     fi
 
     local secenekler=()
-    local satir kod girdi sonuc pid deger
+    local satir kod girdi sonuc pid liste sira
     local arglar=()
 
     for satir in "${MENU[@]}"; do
@@ -376,8 +387,15 @@ gui_menu() {
                 read -r -a arglar <<< "$girdi" ;;
             oncelik)
                 pid=$(gui_sor "PID:") || continue
-                deger=$(gui_sor "Öncelik değeri (-20 ile 19):" 0) || continue
-                arglar=("$pid" "$deger") ;;
+                liste=$(oncelik_sirasi_goster "$pid" 2>&1) || {
+                    printf '%s\n' "$liste" | zenity --text-info --title="Hata" \
+                        --width=720 --height=200 2>/dev/null
+                    continue
+                }
+                printf '%s\n' "$liste" | zenity --text-info --title="Öncelik sırası" \
+                    --width=720 --height=460 --font=monospace 2>/dev/null
+                sira=$(gui_sor "Kaçıncı sıraya alınsın? (1 = en yüksek öncelik)") || continue
+                arglar=("$pid" "$sira") ;;
             cron-ekle)
                 girdi=$(gui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
                 arglar=("$girdi") ;;
@@ -607,6 +625,119 @@ oncelik_degistir() {
         return 1
     fi
 }
+# Süreçleri öncelik sırasına dizer: nice değeri küçük olan önce, eşitse CPU kullanımı yüksek olan önce.
+# Yalnızca bu kullanıcının süreçleri (root ise tümü) listelenir; çekirdek iş parçacıkları ve aracın kendi süreçleri sayılmaz.
+# Çıktı satırı: PID NICE CPU KOMUT
+oncelik_siralamasi() {
+    local kapsam=(-e)
+    if [ "$EUID" -ne 0 ]; then
+        kapsam=(-u "$EUID")
+    fi
+
+    ps "${kapsam[@]}" -o pid=,ppid=,ni=,pcpu=,comm= --sort=ni,-pcpu,pid \
+        | awk -v ben="$$" '
+            { pid[NR] = $1; ppid[NR] = $2; ni[NR] = $3; cpu[NR] = $4; kom[NR] = $5 }
+            END {
+                bizim[ben] = 1
+                for (tur = 0; tur < 4; tur++)
+                    for (i = 1; i <= NR; i++)
+                        if (ppid[i] in bizim) bizim[pid[i]] = 1
+                for (i = 1; i <= NR; i++)
+                    if (!(pid[i] in bizim) && pid[i] != 2 && ppid[i] != 2 && ni[i] ~ /^-?[0-9]+$/)
+                        print pid[i], ni[i], cpu[i], kom[i]
+            }'
+}
+
+# PID'nin öncelik sırasındaki yerini ve önündeki süreçleri gösterir
+oncelik_sirasi_goster() {
+    local pid="$1"
+
+    pid_dogrula "$pid" || return 1
+
+    local liste toplam sira bas son
+    liste=$(oncelik_siralamasi)
+    toplam=$(printf '%s\n' "$liste" | wc -l)
+    sira=$(printf '%s\n' "$liste" | awk -v p="$pid" '$1 == p {print NR; exit}')
+
+    if [ -z "$sira" ]; then
+        echo "Hata: PID $pid öncelik sıralamasında bulunamadı" >&2
+        return 1
+    fi
+
+    bas=$((sira - SATIR_SAYISI))
+    if [ "$bas" -lt 1 ]; then
+        bas=1
+    fi
+    son=$((sira + 2))
+
+    echo "PID $pid şu an $toplam süreç içinde $sira. sırada (1 = en yüksek öncelik)"
+    echo "Sıra: nice değeri küçük olan önce, eşitse CPU'yu çok kullanan önce gelir."
+    echo
+    printf '%-6s %-8s %-6s %-6s %s\n' "SIRA" "PID" "NICE" "CPU%" "KOMUT"
+    printf '%s\n' "$liste" | awk -v b="$bas" -v s="$son" -v p="$pid" '
+        NR >= b && NR <= s {
+            isaret = ($1 == p) ? "   <<< SEÇİLEN SÜREÇ" : ""
+            printf "%-6d %-8s %-6s %-6s %s%s\n", NR, $1, $2, $3, $4, isaret
+        }'
+}
+
+# PID'yi istenen öncelik sırasına almaya çalışır (1 = en yüksek öncelik)
+oncelik_sirala() {
+    local pid="$1"
+    local hedef="$2"
+
+    pid_dogrula "$pid" || return 1
+
+    local liste toplam sira ni_simdi ni_komsu ni_yeni yeni_sira
+    liste=$(oncelik_siralamasi)
+    toplam=$(printf '%s\n' "$liste" | wc -l)
+    sira=$(printf '%s\n' "$liste" | awk -v p="$pid" '$1 == p {print NR; exit}')
+
+    if [ -z "$sira" ]; then
+        echo "Hata: PID $pid öncelik sıralamasında bulunamadı" >&2
+        return 1
+    fi
+    if ! [[ "$hedef" =~ ^[1-9][0-9]*$ ]] || [ "$hedef" -gt "$toplam" ]; then
+        echo "Hata: sıra 1 ile $toplam arasında bir sayı olmalı (verilen: '$hedef')" >&2
+        return 1
+    fi
+    if [ "$hedef" -eq "$sira" ]; then
+        echo "Bilgi: PID $pid zaten $sira. sırada, değişiklik yapılmadı"
+        return 0
+    fi
+
+    ni_simdi=$(printf '%s\n' "$liste" | awk -v k="$sira" 'NR == k {print $2}')
+    ni_komsu=$(printf '%s\n' "$liste" | awk -v k="$hedef" 'NR == k {print $2}')
+
+    # Hedef sıradaki sürecin hemen önüne (yukarı) veya hemen arkasına (aşağı) geçecek nice değeri
+    if [ "$hedef" -lt "$sira" ]; then
+        ni_yeni=$((ni_komsu - 1))
+    else
+        ni_yeni=$((ni_komsu + 1))
+    fi
+    if [ "$ni_yeni" -lt -20 ]; then
+        ni_yeni=-20
+    fi
+    if [ "$ni_yeni" -gt 19 ]; then
+        ni_yeni=19
+    fi
+
+    if [ "$ni_yeni" -lt "$ni_simdi" ] && [ "$EUID" -ne 0 ]; then
+        echo "Hata: süreci daha yukarı sıraya almak root yetkisi gerektirir (sudo ile çalıştır). Aşağı sıralara alabilirsin." >&2
+        log_yaz "HATA" "Yetkisiz öncelik yükseltme denemesi: PID $pid -> sıra $hedef"
+        return 1
+    fi
+
+    oncelik_degistir "$pid" "$ni_yeni" || return 1
+
+    yeni_sira=$(oncelik_siralamasi | awk -v p="$pid" '$1 == p {print NR; exit}')
+    echo "PID $pid şimdi $yeni_sira. sırada (istenen: $hedef.)"
+    if [ "$yeni_sira" != "$hedef" ]; then
+        echo "Not: aynı nice değerindeki süreçler CPU kullanımına göre sıralandığı için sıra tam tutmayabilir."
+    fi
+    log_yaz "BILGI" "Sıra değişti: PID $pid, $sira. -> $yeni_sira. (istenen $hedef.)"
+}
+
 # Kullanım bilgisini ve dosya konumlarını gösterir
 yardim_goster() {
     cat <<EOF
@@ -627,7 +758,9 @@ Süreç kontrolü:
   --durdur PID...        Süreçleri durdurur
   --devam PID...         Durdurulan süreçleri devam ettirir
   --sonlandir PID...     Süreçleri sonlandırır (durdurulmuş olsa bile)
-  --oncelik PID DEĞER    Önceliği değiştirir (-20 ile 19)
+  --oncelik PID          Sürecin öncelik sırasını ve önündeki süreçleri gösterir
+  --oncelik PID SIRA     Süreci istenen sıraya alır (1 = en yüksek öncelik)
+  --nice PID DEĞER       Nice değerini doğrudan ayarlar (-20 ile 19)
 
 Süreç işlem geçmişi:
   --gecmis               Yapılan işlemleri ve süreçlerin şu anki durumunu gösterir
@@ -673,6 +806,7 @@ ana_islem() {
         --durdur)      islem_calistir durdur "${@:2}" ;;
         --devam)       islem_calistir devam "${@:2}" ;;
         --oncelik)     islem_calistir oncelik "$2" "$3" ;;
+        --nice)        islem_calistir nice "$2" "$3" ;;
         --olc)         islem_calistir olc ;;
         --rapor)       islem_calistir rapor ;;
         --cron-ekle)   islem_calistir cron-ekle "$2" ;;
