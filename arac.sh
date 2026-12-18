@@ -275,6 +275,7 @@ MENU=(
     "cron-ekle|Cron kaydı ekle"
     "cron-kaldir|Cron kaydını kaldır"
     "gecmis|Süreç işlem geçmişi"
+    "gecmis-temizle|Geçmişi temizle"
 )
 
 
@@ -292,7 +293,8 @@ islem_calistir() {
         rapor)       rapor_uret ;;
         cron-ekle)   cron_ekle "$1" ;;
         cron-kaldir) cron_kaldir ;;
-	gecmis)	     islem_gecmisi ;;
+        gecmis)         islem_gecmisi ;;
+        gecmis-temizle) gecmis_temizle "$1" ;;
         *)           echo "Hata: bilinmeyen işlem '$kod'" >&2; return 1 ;;
     esac
 }
@@ -314,7 +316,7 @@ tui_menu() {
 
     while true; do
         kod=$(whiptail --title "Süreç ve Kaynak İzleyici" \
-            --menu "Bir işlem seç (Cancel: çıkış)" 20 70 10 \
+            --menu "Bir işlem seç (Cancel: çıkış)" 22 70 12 \
             "${secenekler[@]}" 3>&1 1>&2 2>&3) || break
 
         arglar=()
@@ -328,6 +330,9 @@ tui_menu() {
                 arglar=("$pid" "$deger") ;;
             cron-ekle)
                 girdi=$(tui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
+                arglar=("$girdi") ;;
+            gecmis-temizle)
+                girdi=$(tui_sor "Son kaç kayıt silinsin? (boş bırakırsan hepsi silinir)") || continue
                 arglar=("$girdi") ;;
         esac
 
@@ -376,6 +381,9 @@ gui_menu() {
             cron-ekle)
                 girdi=$(gui_sor "Kaç dakikada bir çalışsın? (1-59)" 5) || continue
                 arglar=("$girdi") ;;
+            gecmis-temizle)
+                girdi=$(gui_sor "Son kaç kayıt silinsin? (boş bırakırsan hepsi silinir)") || continue
+                arglar=("$girdi") ;;
         esac
 
         sonuc=$(islem_calistir "$kod" "${arglar[@]}" 2>&1)
@@ -417,6 +425,13 @@ islem_kaydet() {
     echo "$(date '+%Y-%m-%d %H:%M:%S')|$1|$2|$3" >> "$ISLEM_DOSYASI"
 }
 
+# Süreç hâlâ yaşıyor mu? (zombi süreç ölmüş sayılır)
+surec_canli_mi() {
+    local durum
+    durum=$(ps -o stat= -p "$1" 2>/dev/null | cut -c1)
+    [ -n "$durum" ] && [ "$durum" != "Z" ]
+}
+
 # Tek bir sürece sinyal gönderir: sonlandir, durdur veya devam
 surec_islem() {
     local islem="$1"
@@ -427,7 +442,7 @@ surec_islem() {
         sonlandir) sinyal="TERM" ;;
         durdur)    sinyal="STOP" ;;
         devam)     sinyal="CONT" ;;
-	*) echo "Hata: bilinmeyen işlem '$islem'" >&2; return 1 ;;
+        *) echo "Hata: bilinmeyen işlem '$islem'" >&2; return 1 ;;
     esac
 
     pid_dogrula "$pid" || return 1
@@ -435,15 +450,35 @@ surec_islem() {
     local ad
     ad=$(ps -p "$pid" -o comm=)
 
-    if kill -"$sinyal" "$pid" 2>>"$LOG_DOSYASI"; then
-        echo "Tamam: $ad (PID $pid) için '$islem' uygulandı"
-        log_yaz "BILGI" "$islem uygulandı: $ad (PID $pid)"
-   	islem_kaydet "$islem" "$pid" "$ad"
-    else
+    if ! kill -"$sinyal" "$pid" 2>>"$LOG_DOSYASI"; then
         echo "Hata: $ad (PID $pid) için '$islem' başarısız" >&2
         log_yaz "HATA" "$islem başarısız: $ad (PID $pid)"
         return 1
     fi
+
+    if [ "$islem" = "sonlandir" ]; then
+        # Durdurulmuş süreç SIGTERM'i ancak devam edince işler; CONT bekleyen sinyalin işlenmesini sağlar
+        kill -CONT "$pid" 2>/dev/null
+
+        local deneme=0
+        while surec_canli_mi "$pid" && [ "$deneme" -lt 10 ]; do
+            sleep 0.2
+            deneme=$((deneme + 1))
+        done
+
+        if surec_canli_mi "$pid"; then
+            echo "Uyarı: $ad (PID $pid) sonlandırma isteğini aldı ama hâlâ çalışıyor (SIGTERM'i yok sayıyor olabilir)" >&2
+            log_yaz "UYARI" "sonlandirma isteği sonrası hâlâ çalışıyor: $ad (PID $pid)"
+        else
+            echo "Tamam: $ad (PID $pid) sonlandırıldı"
+            log_yaz "BILGI" "sonlandir uygulandı: $ad (PID $pid)"
+        fi
+    else
+        echo "Tamam: $ad (PID $pid) için '$islem' uygulandı"
+        log_yaz "BILGI" "$islem uygulandı: $ad (PID $pid)"
+    fi
+
+    islem_kaydet "$islem" "$pid" "$ad"
 }
 
 # Birden fazla PID'ye aynı işlemi uygular (dizi + döngü)
@@ -489,13 +524,62 @@ islem_gecmisi() {
     for pid in "${pidler[@]}"; do
         stat=$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)
         case "$stat" in
-            ""|Z) durum="sona erdi" ;;
-            T)    durum="durdurulmuş durumda" ;;
-            *)    durum="çalışıyor" ;;
+            ""|Z)
+                if [ "${son_islem[$pid]}" = "sonlandir" ]; then
+                    durum="sonlandırıldı (süreç artık yok)"
+                else
+                    durum="sona erdi"
+                fi ;;
+            T)
+                if [ "${son_islem[$pid]}" = "sonlandir" ]; then
+                    durum="sonlandırma gönderildi ama süreç hâlâ durmuş"
+                else
+                    durum="durdurulmuş durumda"
+                fi ;;
+            *)
+                if [ "${son_islem[$pid]}" = "sonlandir" ]; then
+                    durum="sonlandırma gönderildi, hâlâ çalışıyor"
+                else
+                    durum="çalışıyor"
+                fi ;;
         esac
         printf 'PID %-7s %-15s son işlem: %-10s şu an: %s\n' \
             "$pid" "${son_ad[$pid]}" "${son_islem[$pid]}" "$durum"
     done
+}
+
+# Geçmişi temizler: adet verilmezse hepsini, verilirse son N kaydı siler
+gecmis_temizle() {
+    local adet="$1"
+    local toplam
+
+    if [ ! -s "$ISLEM_DOSYASI" ]; then
+        echo "Temizlenecek kayıt yok ($ISLEM_DOSYASI)"
+        return 0
+    fi
+    toplam=$(wc -l < "$ISLEM_DOSYASI")
+
+    if [ -z "$adet" ] || [ "$adet" -ge "$toplam" ] 2>/dev/null; then
+        : > "$ISLEM_DOSYASI"
+        echo "Tüm geçmiş temizlendi ($toplam kayıt silindi)"
+        log_yaz "BILGI" "Geçmiş temizlendi: $toplam kayıt"
+        return 0
+    fi
+
+    if ! [[ "$adet" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Hata: silinecek kayıt sayısı pozitif bir tam sayı olmalı (verilen: '$adet')" >&2
+        return 1
+    fi
+
+    if head -n "$((toplam - adet))" "$ISLEM_DOSYASI" > "$ISLEM_DOSYASI.tmp" \
+        && mv "$ISLEM_DOSYASI.tmp" "$ISLEM_DOSYASI"; then
+        echo "Son $adet kayıt silindi ($((toplam - adet)) kayıt kaldı)"
+        log_yaz "BILGI" "Geçmişten son $adet kayıt silindi"
+    else
+        echo "Hata: geçmiş dosyası güncellenemedi" >&2
+        log_yaz "HATA" "Geçmiş temizlenemedi: $ISLEM_DOSYASI"
+        return 1
+    fi
 }
 
 # Sürecin öncelik (nice) değerini değiştirir: -20 (en yüksek) ... 19 (en düşük)
@@ -523,31 +607,43 @@ oncelik_degistir() {
         return 1
     fi
 }
+# Kullanım bilgisini ve dosya konumlarını gösterir
 yardim_goster() {
     cat <<EOF
-Kullanım: $0 [SEÇENEK]
+Süreç ve Kaynak İzleyici
 
-Kipler:
-  --gui        Grafik arayüz (Zenity/YAD)
-  --tui        Terminal menüsü (whiptail)
-  --cli        Arayüzsüz mod
+Kullanım: $0 SEÇENEK [PARAMETRELER]
 
-CLI işlemleri:
-  --cpu        En çok işlemci kullanan süreçler
-  --bellek     En çok bellek kullanan süreçler
-  --rapor      Ölçüm raporu üret
-  --durdur PID...      Süreci durdurur
-  --devam PID...       Durdurulan süreci devam ettirir
-  --sonlandir PID...   Süreci sonlandırır
-  --oncelik PID DEĞER  Önceliği değiştirir (-20..19)
-  --olc        tek ölçüm
-  --izle       SANİYE KEZ aralıklı ölçüm
-  --rapor)       rapor_uret ;;
-  --cli)         olcum_al && rapor_uret ;;
-  --cron-ekle)   cron_ekle "$2" ;;
-  --cron-kaldir) cron_kaldir ;;
-  --gecmis) Durdurulan ve sonlandırılan süreçlerini kaydı
-  --yardim     Bu mesajı göster
+Arayüz kipleri:
+  --gui                  Grafik arayüz (Zenity)
+  --tui                  Terminal menüsü (whiptail)
+  --cli                  Arayüzsüz mod: bir ölçüm alır ve raporu basar
+
+Listeleme:
+  --cpu                  En çok işlemci kullanan süreçler
+  --bellek               En çok bellek kullanan süreçler
+
+Süreç kontrolü:
+  --durdur PID...        Süreçleri durdurur
+  --devam PID...         Durdurulan süreçleri devam ettirir
+  --sonlandir PID...     Süreçleri sonlandırır (durdurulmuş olsa bile)
+  --oncelik PID DEĞER    Önceliği değiştirir (-20 ile 19)
+
+Süreç işlem geçmişi:
+  --gecmis               Yapılan işlemleri ve süreçlerin şu anki durumunu gösterir
+  --gecmis-temizle [N]   Geçmişi temizler (N verilmezse hepsi, verilirse son N kayıt)
+
+Ölçüm ve rapor:
+  --olc                  Tek ölçüm alır, eşik kontrolü yapar
+  --izle SANİYE KEZ      Aralıklı ölçüm alır
+  --rapor                Ölçümleri özetleyen rapor üretir
+
+Zamanlama:
+  --cron-ekle DAKİKA     Raporu cron'a ekler
+  --cron-kaldir          Cron kaydını kaldırır
+
+  --yardim               Bu mesajı gösterir
+
 Dosyalar:
   Ayar dosyası        $AYAR_DOSYASI
   Log dosyası         $LOG_DOSYASI
@@ -555,10 +651,8 @@ Dosyalar:
   Özet rapor (TXT)    $OZET_DOSYASI
   İşlem kaydı         $ISLEM_DOSYASI
 
-
 Eşik değerleri:
   CPU %$CPU_ESIK   Bellek %$BELLEK_ESIK   Disk %$DISK_ESIK
-
 EOF
 }
 
@@ -585,7 +679,8 @@ ana_islem() {
         --cron-kaldir) islem_calistir cron-kaldir ;;
 	--izle)        izle "$2" "$3" ;;
 	--cli)         olcum_al && rapor_uret ;;
-	--gecmis)      islem_calistir gecmis ;; 	
+        --gecmis)      islem_calistir gecmis ;;
+        --gecmis-temizle) islem_calistir gecmis-temizle "$2" ;;
         "")            yardim_goster ;;
         *)             echo "Hata: bilinmeyen seçenek '$1'" >&2
                        yardim_goster
