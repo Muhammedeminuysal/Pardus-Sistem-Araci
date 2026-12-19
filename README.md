@@ -2,11 +2,11 @@
 
 BLM0365 Linux Araçları ve Kabuk Programlama dersi, 2026-2027 Güz dönemi projesi.
 
-**Hazırlayan:** [Ad Soyad] - [Öğrenci No]
+**Hazırlayan: Muhammed Emin UYSAL - 23360859045**
 
-Bu proje, Pardus üzerinde çalışan, tamamen Bash ile yazılmış bir **süreç ve kaynak izleme aracı**. Bilgisayarda hangi programın işlemciyi ve belleği yorduğunu gösteriyor, istediğin süreci durdurup devam ettirmene veya sonlandırmana izin veriyor, sistemin CPU, bellek ve disk kullanımını düzenli olarak kaydedip rapor çıkarıyor. Hazır bir programa arayüz yazmadım: işi yapan her şey `arac.sh` içindeki kendi fonksiyonlarım.
+Bu proje, Pardus üzerinde çalışan, tamamen Bash ile yazılmış bir **süreç ve kaynak izleme aracı**. Bilgisayarda hangi programın işlemciyi ve belleği yorduğunu gösteriyor, istediğin süreci durdurup devam ettirmene veya sonlandırmana izin veriyor, sistemin CPU, bellek ve disk kullanımını düzenli olarak kaydedip rapor çıkarıyor. İşi yapan her şey `arac.sh` içindeki kendi fonksiyonlarım.
 
-Aracı üç farklı şekilde kullanabiliyorsun: pencereli arayüzle, terminal menüsüyle ya da hiç arayüz açmadan komut satırından. Üçü de aynı fonksiyonları çalıştırıyor, o yüzden hangisini seçersen seç aynı sonucu alıyorsun.
+Aracı üç farklı şekilde kullanabilme imkanı sunar. Bunlar: pencereli arayüzle, terminal menüsüyle ya da hiç arayüz açmadan komut satırından. Üçü de hemen hemen aynı fonksiyonları çalıştırıyor benzer sonuçlar elde edebiliriz her biri için.
 
 ## İçindekiler
 
@@ -34,7 +34,9 @@ Aracı üç farklı şekilde kullanabiliyorsun: pencereli arayüzle, terminal me
 
 ## Benim eklediklerim
 
-Ödevde istenenlerin dışında, kullanırken ihtiyaç duyduğum şeyleri de ekledim.
+Ödevin istediği özelliklerin yanında, kullanırken ihtiyaç duyduğum şeyleri de ekledim. Bunlar iki türlü: bazıları ödevde hiç olmayan yeni işlevler, bazıları da ödevde istenen bir özelliği kendi kullanımıma göre biçimlendirdiğim yerler. Neyin ödevden geldiğini, neyin benim fikrim olduğunu karıştırmamak için ikisini ayrı yazdım.
+
+### Ödevde olmayan, ihtiyaçtan eklediklerim
 
 ### İşlem geçmişi (`--gecmis`)
 
@@ -70,9 +72,15 @@ Sayı vermezsen hepsi gider, sayı verirsen sadece son o kadar işlem silinir (�
 
 Linux'ta durdurulmuş bir süreç, sonlandırma isteğini ancak **devam ettirildiğinde** işleyebiliyor. İlk yazdığım hâlde bir süreci durdurup "sonlandır" dediğimde araç "uygulandı" diyordu ama süreç hâlâ duruyordu, `devam` deyince bir anda kapanıyordu. Şimdi araç sonlandırırken sürece arka planda devam sinyali de gönderiyor ve gerçekten kapanana kadar kısa süre bekliyor. Çalışan süreç de durdurulmuş süreç de aynı şekilde hemen sonlanıyor.
 
-### Öncelik değiştirmek için "sıra" mantığı
+#### Yardım ekranında dosya yolları
 
-Linux'ta öncelik "nice değeri" diye bir sayıyla ayarlanıyor ve ben o sayıların ne anlama geldiğini bilmeden "kaç yazayım?" diye kalıyordum. Bunun yerine araç önce süreci **kaçıncı sırada** olduğuyla birlikte gösteriyor, sürecin önündeki işleri sırayla listeliyor (seçilen satır `<<< SEÇİLEN SÜREÇ` diye işaretleniyor) ve "kaçıncı sıraya almak istiyorsun?" diye soruyor. Arkada nice değerini kendisi hesaplıyor, sonra gerçekte hangi sıraya geldiğini de yazıyor.
+`--yardim` sadece komutları değil, aracın kullandığı dosyaların (log, CSV, rapor, işlem kaydı, ayar) nerede olduğunu ve şu anki eşik değerlerini de gösteriyor. Bir dosyayı arayıp durmaya gerek kalmıyor. Ayar dosyasında bir yolu değiştirirsem yardım ekranı da kendiliğinden güncelleniyor.
+
+### Ödevde istenen, ama kendi ihtiyacıma göre yaptıklarım
+
+#### Öncelik değiştirme: önce sıra, sonra seçim
+
+Ödev, süreç önceliğini değiştirebilmeyi istiyordu. En kolay yol, kullanıcıya bir PID ve bir nice sayısı sormaktı. Ama kullanırken "kaç yazayım?" diye kalıyordum: nice değeri tek başına, sürecin diğerlerine göre nerede durduğunu söylemiyor. Bir sürecin önüne geçmek istiyorsam önce önünde kimlerin olduğunu görmem gerekiyordu. Bu yüzden araç önce süreci **kaçıncı sırada** olduğuyla birlikte gösteriyor, sürecin önündeki işleri sırayla listeliyor (seçilen satır `<<< SEÇİLEN SÜREÇ` diye işaretleniyor) ve ancak ondan sonra "kaçıncı sıraya almak istiyorsun?" diye soruyor. Arkada nice değerini kendisi hesaplıyor, işlem bitince de gerçekte hangi sıraya geldiğini yazıyor.
 
 ```
 PID 640 şu an 4 süreç içinde 3. sırada (1 = en yüksek öncelik)
@@ -86,9 +94,18 @@ SIRA   PID      NICE   CPU%   KOMUT
 
 Sıralama kuralı basit: nice değeri küçük olan önce gelir, eşitse CPU'yu çok kullanan önce gelir. Normal kullanıcıda yalnızca kendi süreçlerin listelenir. Nice değerini doğrudan yazmak istersen eski usul `--nice PID DEĞER` de duruyor.
 
-### Yardım ekranında dosya yolları
+#### Cron ekleme ve kaldırma: crontab'ı elle düzenlemeden
 
-`--yardim` sadece komutları değil, aracın kullandığı dosyaların (log, CSV, rapor, işlem kaydı, ayar) nerede olduğunu ve şu anki eşik değerlerini de gösteriyor. Bir dosyayı arayıp durmaya gerek kalmıyor. Ayar dosyasında bir yolu değiştirirsem yardım ekranı da kendiliğinden güncelleniyor.
+Raporu zamanlamak ödevde istenen bir şeydi. Ama cron'un zamanlama satırı gözle okuması zor: beş ayrı zaman alanı, betiğin tam yolu, çıktının nereye yazılacağı... Elle yazarken bir yeri yanlış yazma ihtimalim yüksekti, ayrıca crontab dosyasını düzenlerken başka kayıtları bozmak da mümkün. O yüzden araç sadece "kaç dakikada bir?" diye soruyor, satırı kendisi hazırlayıp ekliyor.
+
+Kendim koyduğum birkaç koruma var:
+
+- Dakika 1 ile 59 arasında olmalı, başka bir değer reddediliyor.
+- Kayıt zaten varsa ikinci kez eklenmiyor, böylece aynı iş üst üste çalışmıyor.
+- Eklenen satırın sonunda aracın adıyla bir etiket var. Kaldırırken yalnızca bu etiketli satır siliniyor, crontab'daki başka işlerime dokunmuyor.
+- Cron kurulu değilse bunu açıkça söyleyen bir hata mesajı veriyor.
+
+TUI ve GUI'de "Cron kaydı ekle" seçince dakikayı soruyor, "Cron kaydını kaldır" ise doğrudan çalışıyor. Ayrıntıları aşağıdaki Cron bölümünde anlattım.
 
 ## Kurulum ve bağımlılıklar
 
@@ -143,8 +160,8 @@ chmod +x arac.sh
 
 `whiptail` ile açılan bir menü. Oklarla işlem seçiyorsun, gerekirse PID ya da sayı soruyor, sonucu bir kutuda gösteriyor, kaydırılabiliyor. Cancel ya da Esc ile çıkıyorsun.
 
-> **Ekran görüntüsü:** ![TUI ana menü](docs/tui-menu.png)
-> **Ekran görüntüsü:** ![TUI sonuç kutusu](docs/tui-sonuc.png)
+> **Ekran görüntüsü:** ![TUI ana menü](screenshots/tui-menu.png)
+> **Ekran görüntüsü:** ![TUI sonuç kutusu](screenshots/tui-sonuc.png)
 
 ### Grafik arayüz (GUI)
 
@@ -154,8 +171,8 @@ chmod +x arac.sh
 
 `zenity` ile açılan pencereli arayüz. Menüdeki işlemler TUI ile birebir aynı, sadece pencereler farklı: işlem listesinden seçiyorsun, gerekli bilgiyi küçük bir kutuya yazıyorsun, sonuç da okunabilir bir pencerede açılıyor. Grafik oturumu yoksa (örneğin SSH ile bağlıysan) bunu söyleyip `--tui` kullanmanı öneriyor.
 
-> **Ekran görüntüsü:** ![GUI ana menü](docs/gui-menu.png)
-> **Ekran görüntüsü:** ![GUI sonuç penceresi](docs/gui-sonuc.png)
+> **Ekran görüntüsü:** ![GUI ana menü](screenshots/gui-menu.png)
+> **Ekran görüntüsü:** ![GUI sonuç penceresi](screenshots/gui-sonuc.png)
 
 TUI ve GUI'deki menü maddeleri şunlar:
 
@@ -192,7 +209,7 @@ Hiç pencere açmadan, parametrelerle:
 ./arac.sh --cli                  # bir ölçüm alıp raporu basar (cron'un kullandığı kip)
 ```
 
-> **Ekran görüntüsü:** ![CLI çıktısı](docs/cli-cpu.png)
+> **Ekran görüntüsü:** ![CLI çıktısı](screenshots/cli-cpu.png)
 
 Tüm seçenekler:
 
@@ -250,24 +267,8 @@ crontab -l                 # eklenen kaydı görmek için
 
 Eklenen satır, aracın kendisini `--cli` kipinde çağırıyor. Her çalışmada bir ölçüm alıp `arac_olcum.csv` dosyasına yeni satır ekliyor, eşik aşılırsa log'a uyarı düşüyor ve raporu güncelliyor. Hiçbir pencere açılmıyor, sonucu dosyalardan okuyorsun. Kaydın sonunda aracın adı bir etiket olarak duruyor, kaldırırken yalnızca kendi kaydını siliyor, senin başka cron işlerine dokunmuyor.
 
-> **Ekran görüntüsü:** ![crontab -l çıktısı](docs/cron.png)
+> **Ekran görüntüsü:** ![crontab -l çıktısı](screenshots/cron.png)
 
-## Zorunlu özellikler tablosu
-
-Satır numaraları `arac.sh` dosyasının bu sürümüne göredir.
-
-| No | Özellik | Nerede karşılandı |
-|---|---|---|
-| 1 | Üç çalışma kipi (GUI, TUI, CLI) | `arac.sh`: `--gui` (satır 801), `--tui` (802), `--cli` (815); `tui_menu` (314), `gui_menu` (362). Üçü de ortak `MENU` (266) ve `islem_calistir` (283) üzerinden çalışır |
-| 2 | Cron ile zamanlama | `cron_ekle` (186), `cron_kaldir` (216) |
-| 3 | Günlük (log) tutma | `log_yaz` (29) `>>` ile yazar; hata çıktıları `2>>` ile log'a gider: satır 85, 471, 619 |
-| 4 | Fonksiyonlar | Yaklaşık 35 fonksiyon: `ayarlari_yukle` (6), `surec_listele` (36), `olcum_al` (109), `rapor_uret` (150), `surec_islem` (454), `islem_gecmisi` (520) vb. |
-| 5 | if, case ve döngü | `if` her yerde; `case`: `ana_islem` (799), `islem_calistir` (287), `surec_islem` (459); `while`: `izle` (140), geçmiş okuma (533); `for`: `toplu_islem` (514), `bagimlilik_kontrol` (250) |
-| 6 | Dizi | `MENU` (266), `pidler=("$@")` (506), `eksik` ve `paketler` (246-247); ilişkisel dizi `declare -A` (526), `mapfile` (540) |
-| 7 | Pipe zinciri (en az 3 komut) | `surec_listele`: `ps \| head \| awk` (47-50); `disk_kullanim`: `df \| tail \| tr` (85); `cron_ekle` (205) |
-| 8 | Düzenli ifade | `=~` ile girdi kontrolleri (41, 134, 193, 418, 587, 610, 700); `awk` içinde `/^-?[0-9]+$/` (`oncelik_siralamasi`, 631) |
-| 9 | Ayarlar | `config/arac.conf`, `ayarlari_yukle` (6-27), `ARAC_AYAR` ortam değişkeni (4) |
-| 10 | Hata kontrolü | `pid_dogrula` (415), `bagimlilik_kontrol` (245), `cron_ekle` içindeki kontroller (189-194), `disk_kullanim` (83), yetki kontrolleri `$EUID` (434, 614, 725), log yazılabilirlik kontrolü (`ayarlari_yukle`) |
 
 ## Proje yapısı
 
@@ -276,7 +277,7 @@ Pardus-Sistem-Araci/
 ├── arac.sh              # ana betik, tüm fonksiyonlar burada
 ├── config/
 │   └── arac.conf        # ayar dosyası
-├── docs/                # README'deki ekran görüntüleri
+├── screenshots/                # README'deki ekran görüntüleri
 ├── .gitattributes       # satır sonlarını LF'de tutar
 ├── .gitignore
 └── README.md
@@ -284,9 +285,9 @@ Pardus-Sistem-Araci/
 
 ## Test edilen ortam
 
-- İşletim sistemi: Pardus [sürüm numarası] ([masaüstü ortamı])
+- İşletim sistemi: Pardus 25.2 GNOME
 - Geliştirme sırasında komut satırı kısmı WSL (Ubuntu) üzerinde de denendi
-- Bash [sürüm]
+- Bash
 
 ## Bilinen sınırlar
 
@@ -294,7 +295,7 @@ Pardus-Sistem-Araci/
 - **Bir sürecin önceliğini yükseltmek (yukarı sıraya almak) root yetkisi ister.** Normal kullanıcı yalnızca aşağı sıralara alabilir. Araç bu durumda anlaşılır bir hata mesajı veriyor, `sudo` ile çalıştırınca yukarı da alınabiliyor.
 - **Cron kaydı betiğin o anki yerini saklıyor.** Klasörü taşırsam önce `--cron-kaldir`, sonra yeniden `--cron-ekle` yapmam gerekiyor.
 - **GUI için grafik oturumu gerekli.** Uzak bağlantıda ya da WSL'de grafik yoksa `--tui` ya da `--cli` kullanılabilir.
-- **CPU yüzdesi iki türlü hesaplanıyor.** `--olc` ve rapordaki değer anlık ölçüm, `--cpu` listesindeki ise `ps`'in sürecin başladığından beri ortalaması. İkisi birebir aynı çıkmayabilir.
+- **CPU yüzdesi iki türlü hesaplanıyor.** `--olc` rapordaki değer anlık ölçüm Yapıyor, `--cpu` listesindeki ise `ps`'in sürecin başladığından beri ortalamasıdır. İkisi birebir aynı çıkmayabilir.
 
 ## Tanıtım videosu
 
