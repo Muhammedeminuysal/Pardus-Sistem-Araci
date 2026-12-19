@@ -160,9 +160,6 @@ chmod +x arac.sh
 
 `whiptail` ile açılan bir menü. Oklarla işlem seçiyorsun, gerekirse PID ya da sayı soruyor, sonucu bir kutuda gösteriyor, kaydırılabiliyor. Cancel ya da Esc ile çıkıyorsun.
 
-> **Ekran görüntüsü:** ![TUI ana menü](screenshots/tui-menu.png)
-> **Ekran görüntüsü:** ![TUI sonuç kutusu](screenshots/tui-sonuc.png)
-
 ### Grafik arayüz (GUI)
 
 ```bash
@@ -170,9 +167,6 @@ chmod +x arac.sh
 ```
 
 `zenity` ile açılan pencereli arayüz. Menüdeki işlemler TUI ile birebir aynı, sadece pencereler farklı: işlem listesinden seçiyorsun, gerekli bilgiyi küçük bir kutuya yazıyorsun, sonuç da okunabilir bir pencerede açılıyor. Grafik oturumu yoksa (örneğin SSH ile bağlıysan) bunu söyleyip `--tui` kullanmanı öneriyor.
-
-> **Ekran görüntüsü:** ![GUI ana menü](screenshots/gui-menu.png)
-> **Ekran görüntüsü:** ![GUI sonuç penceresi](screenshots/gui-sonuc.png)
 
 TUI ve GUI'deki menü maddeleri şunlar:
 
@@ -209,7 +203,7 @@ Hiç pencere açmadan, parametrelerle:
 ./arac.sh --cli                  # bir ölçüm alıp raporu basar (cron'un kullandığı kip)
 ```
 
-> **Ekran görüntüsü:** ![CLI çıktısı](screenshots/cli-cpu.png)
+
 
 Tüm seçenekler:
 
@@ -267,7 +261,7 @@ crontab -l                 # eklenen kaydı görmek için
 
 Eklenen satır, aracın kendisini `--cli` kipinde çağırıyor. Her çalışmada bir ölçüm alıp `arac_olcum.csv` dosyasına yeni satır ekliyor, eşik aşılırsa log'a uyarı düşüyor ve raporu güncelliyor. Hiçbir pencere açılmıyor, sonucu dosyalardan okuyorsun. Kaydın sonunda aracın adı bir etiket olarak duruyor, kaldırırken yalnızca kendi kaydını siliyor, senin başka cron işlerine dokunmuyor.
 
-> **Ekran görüntüsü:** ![crontab -l çıktısı](screenshots/cron.png)
+
 
 
 ## Proje yapısı
