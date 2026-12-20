@@ -279,7 +279,7 @@ Pardus-Sistem-Araci/
 
 ## Test edilen ortam
 
-- İşletim sistemi: Pardus 25.2 GNOME
+- İşletim sistemi: Pardus-25.2-GNOME
 - Geliştirme sırasında komut satırı kısmı WSL (Ubuntu) üzerinde de denendi
 - Bash
 
@@ -295,4 +295,4 @@ Pardus-Sistem-Araci/
 
 Kurulumu ve üç kipin kullanımını anlattığım video:
 
-**[YouTube bağlantısı buraya eklenecek]**
+https://youtu.be/JLph_qReEk0
